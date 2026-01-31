@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>Decision Matrix Pro - Custom & AI</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        .sticky-col { position: sticky; left: 0; z-index: 10; background-color: white; border-right: 2px solid #e2e8f0; }
+        .company-row { transition: transform 0.6s cubic-bezier(0.4, 0, 0.2, 1); }
+        .auto-height { min-height: 50px; overflow: hidden; resize: none; }
+        .custom-scrollbar::-webkit-scrollbar { height: 8px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: #f1f5f9; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        select { 
+            appearance: none; 
+            background-image: url("data:image/svg+xml;charset=UTF-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E"); 
+            background-repeat: no-repeat; 
+            background-position: right 0.3rem center; 
+            background-size: 0.8em; 
+        }
+        .status-ongoing { background-color: #dcfce7; color: #166534; }
+        .status-rejected { background-color: #f1f5f9; color: #475569; }
+        .status-failed { background-color: #fee2e2; color: #991b1b; }
+    </style>
+</head>
+<body class="bg-slate-50 p-4 md:p-8 min-h-screen text-slate-800 font-sans">
+    <div class="max-w-[100%] mx-auto">
+        <header class="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4 bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+            <div>
+                <h1 class="text-3xl font-black bg-clip-text text-transparent bg-gradient-to-r from-indigo-600 to-blue-500 italic">Decision Matrix Pro</h1>
+                <p id="counterInfo" class="text-slate-500 mt-1 text-sm font-bold"></p>
+            </div>
+            <div class="flex gap-2 flex-wrap">
+                <button onclick="applySort()" class="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-3 rounded-xl font-bold transition shadow-lg">🔄 並び替え</button>
+                <button onclick="showColModal()" id="addColBtn" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-3 rounded-xl font-bold transition">+ 軸追加</button>
+                <button onclick="addCompany()" class="bg-slate-800 hover:bg-slate-900 text-white px-6 py-3 rounded-xl font-bold transition">+ 企業追加</button>
+            </div>
+        </header>
+
+        <div class="bg-white rounded-2xl shadow-xl overflow-x-auto border border-slate-200 custom-scrollbar">
+            <table class="w-full border-separate border-spacing-0">
+                <thead>
+                    <tr id="headerRow" class="bg-slate-800 text-white text-sm text-center"></tr>
+                </thead>
+                <tbody id="companyList" class="relative"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <div id="aiModal" class="fixed inset-0 hidden flex items-center justify-center z-50 p-4 backdrop-blur-sm bg-slate-900/40">
+        <div class="bg-white rounded-3xl p-8 w-full max-w-xl shadow-2xl border border-indigo-100">
+            <h2 class="text-xl font-black text-slate-800 mb-2">✨ AI相談用プロンプト</h2>
+            <p class="text-sm text-slate-500 mb-4 text-left">コピーしてChatGPTやGeminiに貼り付けてください</p>
+            <textarea id="promptText" readonly class="w-full h-48 p-4 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-mono mb-6 outline-none focus:ring-2 focus:ring-indigo-400"></textarea>
+            <div class="flex gap-3">
+                <button onclick="copyPrompt()" class="flex-1 bg-indigo-600 text-white py-4 rounded-2xl font-black hover:bg-indigo-700 transition">文章をコピーして閉じる</button>
+                <button onclick="hideAiModal()" class="px-6 py-4 bg-slate-100 text-slate-500 rounded-2xl font-bold hover:bg-slate-200">キャンセル</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="colModal" class="fixed inset-0 hidden flex items-center justify-center z-50 p-4 backdrop-blur-sm bg-slate-900/40">
+        <div class="bg-white rounded-2xl p-6 w-full max-w-md shadow-2xl">
+            <h2 class="text-xl font-bold mb-4">判断軸を追加</h2>
+            <div class="grid grid-cols-2 gap-2 mb-6" id="presetOptions"></div>
+            <div class="flex justify-end border-t pt-4">
+                <button onclick="hideColModal()" class="text-slate-400 px-4 py-2 hover:bg-slate-100 rounded-lg">閉じる</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const PHASES = ["カジュアル面談前", "カジュアル面談後", "書類選考", "技術試験", "1次選考", "2次選考", "3次選考", "4次選考", "最終選考", "内定", "内定承諾"];
+        const STATUSES = ["進行中", "辞退", "不合格"];
+        const PRESETS = ["チーム/人", "業務内容", "給与条件", "ビジョン", "プロダクト", "ビジネスモデル", "リモート", "裁量の大きさ", "将来性", "その他メリット", "その他デメリット"];
+
+        let columns = JSON.parse(localStorage.getItem('jobSearchCols_vAI_Custom')) || [
+            { id: 'f1', label: 'チーム/人', weight: 1.0, editable: false },
+            { id: 'f2', label: '業務内容', weight: 1.0, editable: false },
+            { id: 'f3', label: '給与条件', weight: 1.0, editable: false },
+            { id: 'f4', label: 'ビジョン', weight: 1.0, editable: false }
+        ];
+
+        let companies = JSON.parse(localStorage.getItem('jobSearchDB_vAI_Custom')) || [
+            { id: 'c1', name: '', position: '', phase: PHASES[0], status: STATUSES[0], scores: {}, notes: {} }
+        ];
+
+        function calculateTotal(c) {
+            return columns.reduce((sum, col) => sum + (parseInt(c.scores[col.id] || 3) * (col.weight || 1.0)), 0).toFixed(1);
+        }
+
+        function saveData() {
+            localStorage.setItem('jobSearchCols_vAI_Custom', JSON.stringify(columns));
+            localStorage.setItem('jobSearchDB_vAI_Custom', JSON.stringify(companies));
+            render();
+        }
+
+        function render(doSort = false) {
+            const list = document.getElementById('companyList');
+            const headerRow = document.getElementById('headerRow');
+            const counterInfo = document.getElementById('counterInfo');
+            
+            counterInfo.innerText = `判断軸: ${columns.length} / 7 項目`;
+            document.getElementById('addColBtn').disabled = columns.length >= 7;
+
+            headerRow.innerHTML = `
+                <th class="p-5 text-left sticky-col bg-slate-800 text-white min-w-[200px]">企業名 / ポジション</th>
+                <th class="p-5 bg-slate-800 text-white min-w-[150px]">フェーズ</th>
+                <th class="p-5 bg-slate-800 text-white min-w-[120px]">ステータス</th>
+            `;
+            columns.forEach(col => {
+                headerRow.innerHTML += `
+                    <th class="p-5 border-b border-slate-700 min-w-[180px] text-left bg-slate-800">
+                        <div class="flex justify-between items-center mb-2">
+                            ${col.editable ? `<input type="text" value="${col.label}" onchange="updateColLabel('${col.id}', this.value)" class="bg-slate-700 font-bold outline-none w-full text-white border-b border-white/40 px-1">` : `<span class="font-bold text-white">${col.label}</span>`}
+                            <button onclick="removeColumn('${col.id}')" class="text-slate-500 hover:text-red-400 ml-2">×</button>
+                        </div>
+                        <select onchange="updateWeight('${col.id}', this.value)" class="bg-slate-700 text-white rounded px-2 py-1 text-[11px] w-full border border-slate-600">
+                            ${[1.0, 1.5, 2.0, 2.5, 3.0].map(w => `<option value="${w}" ${col.weight == w ? 'selected' : ''}>重み:${w.toFixed(1)}</option>`).join('')}
+                        </select>
+                    </th>`;
+            });
+            headerRow.innerHTML += `<th class="p-5 bg-indigo-600 text-center text-white min-w-[100px]">合計</th><th class="p-5 bg-slate-800 w-12 text-white"></th>`;
+
+            const displayData = doSort ? [...companies].sort((a, b) => calculateTotal(b) - calculateTotal(a)) : companies;
+            list.innerHTML = '';
+            
+            displayData.forEach(c => {
+                const tr = document.createElement('tr');
+                tr.dataset.id = c.id;
+                tr.className = `company-row border-b bg-white ${c.status === '進行中' ? '' : 'opacity-60 bg-slate-50'}`;
+                let html = `
+                    <td class="p-4 sticky-col border-r border-slate-100 shadow-[2px_0_5px_rgba(0,0,0,0.03)]">
+                        <input type="text" value="${c.name || ''}" placeholder="社名" onchange="updateData('${c.id}', 'name', this.value)" class="font-black text-slate-700 outline-none w-full block mb-1">
+                        <input type="text" value="${c.position || ''}" placeholder="ポジション" onchange="updateData('${c.id}', 'position', this.value)" class="text-xs text-slate-400 outline-none w-full block border-b border-transparent focus:border-indigo-300">
+                    </td>
+                    <td class="p-4 text-center border-r border-slate-100"><select onchange="updateData('${c.id}', 'phase', this.value)" class="w-full p-2 border rounded-lg text-xs bg-slate-50">${PHASES.map(p => `<option value="${p}" ${c.phase == p ? 'selected' : ''}>${p}</option>`).join('')}</select></td>
+                    <td class="p-4 text-center border-r border-slate-100"><select onchange="updateData('${c.id}', 'status', this.value)" class="w-full p-2 border rounded-lg text-xs font-bold ${getStatusClass(c.status)}">${STATUSES.map(s => `<option value="${s}" ${c.status == s ? 'selected' : ''}>${s}</option>`).join('')}</select></td>
+                `;
+                columns.forEach(col => {
+                    const score = c.scores[col.id] || 3;
+                    html += `<td class="p-4 border-r border-slate-100">
+                        <div class="flex items-center gap-1 mb-2">
+                            <select onchange="updateScore('${c.id}', '${col.id}', this.value)" class="flex-1 p-2 border rounded-lg text-sm font-bold bg-white">
+                                ${[1,2,3,4,5].map(v => `<option value="${v}" ${score == v ? 'selected' : ''}>${v}点</option>`).join('')}
+                            </select>
+                            <button onclick="openAiModal('${c.id}', '${col.label}')" class="p-2 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-600 hover:text-white transition-all text-[10px] font-bold">AI</button>
+                        </div>
+                        <textarea oninput="autoResize(this)" onchange="updateNote('${c.id}', '${col.id}', this.value)" placeholder="メモ..." class="auto-height w-full text-[11px] text-slate-400 bg-transparent outline-none leading-snug p-1">${c.notes[col.id] || ''}</textarea>
+                    </td>`;
+                });
+                html += `<td class="p-4 text-center font-black text-2xl text-indigo-600 bg-indigo-50/20">${calculateTotal(c)}</td>
+                         <td class="p-4 text-center text-slate-300"><button onclick="deleteCompany('${c.id}')" class="hover:text-red-500 transition-colors">×</button></td>`;
+                tr.innerHTML = html;
+                list.appendChild(tr);
+            });
+            document.querySelectorAll('textarea').forEach(autoResize);
+        }
+
+        // 基本操作
+        window.updateData = (id, f, v) => { const c = companies.find(c => c.id == id); if(c){ c[f] = v; saveData(); } };
+        window.updateWeight = (id, v) => { const c = columns.find(c => c.id == id); if(c){ c.weight = parseFloat(v); saveData(); } };
+        window.updateColLabel = (id, v) => { const c = columns.find(c => c.id == id); if(c){ c.label = v; saveData(); } };
+        window.updateScore = (id, cid, v) => { const c = companies.find(c => c.id == id); if(c){ c.scores[cid] = parseInt(v); saveData(); } };
+        window.updateNote = (id, cid, v) => { const c = companies.find(c => c.id == id); if(c){ c.notes[cid] = v; saveData(); } };
+        window.addCompany = () => {
+            const newCompany = { id: Date.now().toString(), name: '', position: '', phase: PHASES[0], status: STATUSES[0], scores: {}, notes: {} };
+            columns.forEach(col => { newCompany.scores[col.id] = 3; });
+            companies.push(newCompany);
+            saveData();
+        };
+        window.deleteCompany = (id) => { if(confirm('候補を削除しますか？')) { companies = companies.filter(c => c.id != id); saveData(); } };
+        window.removeColumn = (id) => { if(confirm('軸を削除しますか？')) { columns = columns.filter(c => c.id != id); saveData(); } };
+        window.applySort = () => {
+            const list = document.getElementById('companyList');
+            const oldPositions = new Map();
+            Array.from(list.children).forEach(row => oldPositions.set(row.dataset.id, row.getBoundingClientRect().top));
+            companies.sort((a,b) => calculateTotal(b) - calculateTotal(a));
+            render(true);
+            requestAnimationFrame(() => {
+                Array.from(list.children).forEach(row => {
+                    const oldTop = oldPositions.get(row.dataset.id);
+                    const newTop = row.getBoundingClientRect().top;
+                    if (oldTop !== undefined && oldTop !== newTop) {
+                        const delta = oldTop - newTop;
+                        row.style.transition = 'none'; row.style.transform = `translateY(${delta}px)`;
+                        requestAnimationFrame(() => {
+                            row.style.transition = 'transform 0.6s cubic-bezier(0.4, 0, 0.2, 1)';
+                            row.style.transform = '';
+                        });
+                    }
+                });
+            });
+        };
+
+        // 軸追加
+        window.showColModal = () => {
+            const container = document.getElementById('presetOptions');
+            container.innerHTML = '';
+            PRESETS.forEach(p => {
+                const exists = columns.some(c => c.label === p);
+                const btn = document.createElement('button');
+                btn.className = `p-3 border rounded-xl text-sm transition text-left ${exists ? 'bg-slate-50 text-slate-300' : 'hover:bg-indigo-50 font-medium text-slate-700 border-slate-200'}`;
+                btn.innerText = p; if (!exists) btn.onclick = () => { selectPreset(p); hideColModal(); };
+                container.appendChild(btn);
+            });
+            const customBtn = document.createElement('button');
+            customBtn.className = "p-3 border border-dashed border-indigo-300 rounded-xl hover:bg-indigo-50 col-span-2 mt-2 text-indigo-600 text-sm font-bold transition";
+            customBtn.innerText = "+ 自分で入力する";
+            customBtn.onclick = () => { selectPreset("自分で入力する"); hideColModal(); };
+            container.appendChild(customBtn);
+            document.getElementById('colModal').classList.remove('hidden');
+        };
+        window.hideColModal = () => document.getElementById('colModal').classList.add('hidden');
+        function selectPreset(label) {
+            if (columns.length >= 7) return alert("軸は最大7つまでです。");
+            const isCustom = label === "自分で入力する";
+            const newId = `col_${Date.now()}`;
+            columns.push({ id: newId, label: isCustom ? "" : label, weight: 1.0, editable: isCustom });
+            companies.forEach(c => { c.scores[newId] = 3; });
+            saveData();
+        }
+
+        // プロンプト
+        window.openAiModal = (companyId, label) => {
+            const c = companies.find(c => c.id == companyId);
+            if (!c.name) return alert("先に企業名を入力してください。");
+            const prompt = `あなたはIT転職エージェントです。以下の企業の「${label}」について、客観的な分析をしてください。
+企業名: ${c.name} / ポジション: ${c.position || '不問'} / 観点: ${label}
+上記についてネット上の評判や実情をリサーチし、5点満点でのスコアと理由を日本語3行程度でまとめてください。`;
+            document.getElementById('promptText').value = prompt;
+            document.getElementById('aiModal').classList.remove('hidden');
+        };
+        window.copyPrompt = () => {
+            document.getElementById('promptText').select();
+            document.execCommand('copy');
+            alert("文章をコピーしました！");
+            window.hideAiModal();
+        };
+        window.hideAiModal = () => document.getElementById('aiModal').classList.add('hidden');
+
+        // その他
+        function autoResize(t) { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }
+        function getStatusClass(s) { return s === '進行中' ? 'status-ongoing' : s === '辞退' ? 'status-rejected' : 'status-failed'; }
+        render();
+    </script>
+</body>
+</html>
